@@ -1,7 +1,6 @@
-
 import { NextRequest, NextResponse } from "next/server";
 import { neon } from "@neondatabase/serverless";
-
+import { auth } from "@/lib/auth";
 
 type OrderItemInput = {
   productId: number;
@@ -182,6 +181,36 @@ function validateItems(value: unknown): OrderItemInput[] {
 
 export async function POST(request: NextRequest) {
   try {
+
+    // BETTER AUTH SESSION CHECK
+
+    const session = await auth.api.getSession({
+      headers: request.headers,
+    });
+
+    if (!session || !session.user) {
+      return errorResponse(
+        "Please log in before placing an order.",
+        401
+      );
+    }
+
+    // ONLY CUSTOMERS CAN PLACE ORDERS
+
+    if (session.user.role !== "customer") {
+      return errorResponse(
+        "Only registered customers can place orders.",
+        403
+      );
+    }
+
+    // TRUSTED USER ID FROM SERVER SESSION
+
+    const userId = session.user.id;
+
+    const registeredEmail =
+      session.user.email.trim().toLowerCase();
+
     const databaseUrl = process.env.DATABASE_URL;
 
     if (!databaseUrl) {
@@ -193,7 +222,13 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const body: unknown = await request.json();
+    let body: unknown;
+
+    try {
+      body = await request.json();
+    } catch {
+      return errorResponse("Invalid checkout information.");
+    }
 
     if (!isObject(body)) {
       return errorResponse("Invalid checkout information.");
@@ -208,6 +243,15 @@ export async function POST(request: NextRequest) {
     const customer = validateCustomer(body.customer);
     const shipping = validateShipping(body.shipping);
     const items = validateItems(body.items);
+
+    // PREVENT USE OF ANOTHER CUSTOMER'S EMAIL
+
+    if (customer.email !== registeredEmail) {
+      return errorResponse(
+        "Please use your registered account email address.",
+        400
+      );
+    }
 
     const fullName =
       `${customer.firstName} ${customer.lastName}`.trim();
@@ -235,19 +279,7 @@ export async function POST(request: NextRequest) {
 
     const sql = neon(databaseUrl);
 
-    /*
-      This is a demo-order transaction expressed as one
-      PostgreSQL statement.
-
-      Product prices and stock are checked in NeonDB.
-      The browser's displayed prices are never trusted.
-
-      Product rows are locked during the stock check.
-      Orders and order items are inserted using the
-      database's current product information.
-
-      No real payment or delivery is processed.
-    */
+    // DATABASE ORDER TRANSACTION
 
     const result = await sql`
       WITH
@@ -307,7 +339,7 @@ export async function POST(request: NextRequest) {
         )
         SELECT
           ${fullName},
-          ${customer.email},
+          ${registeredEmail},
           ${customer.phone}
         WHERE (
           SELECT is_available
@@ -335,6 +367,7 @@ export async function POST(request: NextRequest) {
       new_order AS (
         INSERT INTO orders (
           customer_id,
+          user_id,
           customer_name,
           customer_email,
           shipping_address,
@@ -344,8 +377,9 @@ export async function POST(request: NextRequest) {
         )
         SELECT
           c.id,
+          ${userId},
           ${fullName},
-          ${customer.email},
+          ${registeredEmail},
           ${shippingAddress},
           (
             SELECT
@@ -436,6 +470,7 @@ export async function POST(request: NextRequest) {
         },
       }
     );
+
   } catch (error) {
     if (error instanceof Error) {
       const validationMessages = [

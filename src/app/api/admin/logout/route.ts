@@ -1,19 +1,42 @@
+import { NextRequest, NextResponse } from "next/server";
+import { auth } from "@/lib/auth";
 
-import { NextResponse } from "next/server";
+export async function POST(request: NextRequest) {
+  try {
+    const result = await auth.api.signOut({
+      headers: request.headers,
+      asResponse: true,
+    });
 
-export async function POST() {
-  const response = NextResponse.json({
-    success: true,
-    message: "Logged out successfully.",
-  });
+    if (!result.ok) {
+      return NextResponse.json(
+        {
+          success: false,
+          message: "Logout failed.",
+        },
+        { status: result.status }
+      );
+    }
 
-  response.cookies.set("aurelia_admin_session", "", {
-    httpOnly: true,
-    secure: process.env.NODE_ENV === "production",
-    sameSite: "lax",
-    path: "/",
-    maxAge: 0,
-  });
+    const response = NextResponse.json({
+      success: true,
+      message: "Logged out successfully.",
+    });
 
-  return response;
+    for (const cookie of result.headers.getSetCookie()) {
+      response.headers.append("Set-Cookie", cookie);
+    }
+
+    response.cookies.delete("aurelia_admin_session");
+
+    return response;
+  } catch {
+    return NextResponse.json(
+      {
+        success: false,
+        message: "Unable to log out.",
+      },
+      { status: 500 }
+    );
+  }
 }

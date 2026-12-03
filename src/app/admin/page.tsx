@@ -2,6 +2,7 @@
 
 import { useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
+import { authClient } from "@/lib/auth-client";
 import {
   ArrowRight,
   Eye,
@@ -17,7 +18,7 @@ import {
 export default function AdminLoginPage() {
   const router = useRouter();
 
-  const [username, setUsername] = useState("");
+  const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -29,28 +30,36 @@ export default function AdminLoginPage() {
     setLoading(true);
 
     try {
-      const response = await fetch("/api/admin/login", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        credentials: "same-origin",
-        body: JSON.stringify({
-          username,
-          password,
-        }),
+      const result = await authClient.signIn.email({
+        email: email.trim(),
+        password,
       });
 
-      const data = await response.json();
-
-      if (!response.ok || !data.success) {
-        throw new Error(data.message || "Login failed.");
+      if (result.error) {
+        throw new Error(result.error.message || "Login failed.");
       }
 
-      setUsername("");
+      const session = await authClient.getSession();
+      const user = session.data?.user;
+
+      if (
+        session.error ||
+        !user ||
+        !("role" in user) ||
+        user.role !== "admin"
+      ) {
+        await authClient.signOut();
+        throw new Error(
+          "Access denied. Administrator account required."
+        );
+      }
+
+      setEmail("");
       setPassword("");
+
       router.push("/admin/dashboard");
       router.refresh();
+
     } catch (err) {
       setError(
         err instanceof Error
@@ -72,19 +81,25 @@ export default function AdminLoginPage() {
         <div className="absolute -bottom-48 -left-32 h-[500px] w-[500px] rounded-full border-[90px] border-[#FFE59B]/20" />
 
         <a href="/" className="relative z-10 flex items-center gap-3">
+
           <div className="flex h-12 w-12 items-center justify-center rounded-full bg-[#FFE59B] text-[#1739BA]">
             <Sparkles size={24} />
           </div>
 
           <span className="text-3xl font-black tracking-[-0.08em]">
-            AURELIA<span className="text-[#FFE59B]">.</span>
+            AURELIA
+            <span className="text-[#FFE59B]">.</span>
           </span>
+
         </a>
 
         <div className="relative z-10 max-w-xl">
 
           <div className="mb-9 inline-flex items-center gap-3 border border-white/25 bg-white/10 px-5 py-3 text-xs font-bold uppercase tracking-[0.2em]">
-            <ShieldCheck size={18} className="text-[#FFE59B]" />
+            <ShieldCheck
+              size={18}
+              className="text-[#FFE59B]"
+            />
             PRIVATE ADMINISTRATION
           </div>
 
@@ -108,19 +123,29 @@ export default function AdminLoginPage() {
           <div className="mt-12 flex flex-wrap gap-4">
 
             <div className="flex items-center gap-3 border border-white/20 bg-white/10 px-5 py-4">
-              <ShoppingBag size={22} className="text-[#FFE59B]" />
+
+              <ShoppingBag
+                size={22}
+                className="text-[#FFE59B]"
+              />
 
               <span className="text-sm font-semibold">
                 Product Management
               </span>
+
             </div>
 
             <div className="flex items-center gap-3 border border-white/20 bg-white/10 px-5 py-4">
-              <LockKeyhole size={22} className="text-[#FFE59B]" />
+
+              <LockKeyhole
+                size={22}
+                className="text-[#FFE59B]"
+              />
 
               <span className="text-sm font-semibold">
                 Secure Access
               </span>
+
             </div>
 
           </div>
@@ -129,6 +154,7 @@ export default function AdminLoginPage() {
         <p className="relative z-10 text-xs tracking-widest text-blue-200">
           © 2026 AURELIA. PRIVATE ADMIN PORTAL.
         </p>
+
       </section>
 
       <section className="flex min-h-screen items-center justify-center px-6 py-16 sm:px-12">
@@ -157,24 +183,30 @@ export default function AdminLoginPage() {
           <h2 className="text-4xl font-black tracking-[-0.06em] sm:text-5xl">
             WELCOME
             <br />
-            <span className="text-[#1739BA]">BACK.</span>
+            <span className="text-[#1739BA]">
+              BACK.
+            </span>
           </h2>
 
           <p className="mt-6 text-sm leading-8 text-slate-500">
-            Enter your administrator username and password
+            Enter your administrator email and password
             to continue to your private management dashboard.
           </p>
 
-          <form onSubmit={handleLogin} className="mt-10 space-y-6">
+          <form
+            onSubmit={handleLogin}
+            className="mt-10 space-y-6"
+          >
 
-            {/* USERNAME FIELD */}
+            {/* EMAIL FIELD */}
 
             <div>
+
               <label
-                htmlFor="admin-username"
+                htmlFor="admin-email"
                 className="mb-3 block text-xs font-black uppercase tracking-widest text-slate-700"
               >
-                Administrator Username
+                Administrator Email Address
               </label>
 
               <div className="flex items-center border border-blue-200 bg-white focus-within:border-[#1739BA]">
@@ -185,20 +217,21 @@ export default function AdminLoginPage() {
                 />
 
                 <input
-                  id="admin-username"
-                  type="text"
-                  value={username}
+                  id="admin-email"
+                  type="email"
+                  value={email}
                   onChange={(event) => {
-                    setUsername(event.target.value);
+                    setEmail(event.target.value);
                     setError("");
                   }}
-                  placeholder="Enter your username"
-                  autoComplete="username"
+                  placeholder="Enter your email"
+                  autoComplete="email"
                   required
                   className="min-w-0 flex-1 bg-transparent px-4 py-5 text-sm outline-none"
                 />
 
               </div>
+
             </div>
 
             {/* PASSWORD FIELD */}
@@ -240,17 +273,22 @@ export default function AdminLoginPage() {
                       ? "Hide password"
                       : "Show password"
                   }
-                  onClick={() => setShowPassword(!showPassword)}
+                  onClick={() =>
+                    setShowPassword(!showPassword)
+                  }
                   className="p-5 text-slate-500 hover:text-[#1739BA]"
                 >
+
                   {showPassword ? (
                     <EyeOff size={20} />
                   ) : (
                     <Eye size={20} />
                   )}
+
                 </button>
 
               </div>
+
             </div>
 
             {/* ERROR MESSAGE */}
@@ -270,14 +308,22 @@ export default function AdminLoginPage() {
               type="submit"
               disabled={
                 loading ||
-                !username.trim() ||
+                !email.trim() ||
                 !password
               }
+              style={{
+                backgroundColor: "#1739BA",
+                color: "#ffffff",
+              }}
               className="flex w-full items-center justify-center gap-3 bg-[#1739BA] px-6 py-5 text-xs font-black uppercase tracking-[0.16em] text-white transition hover:bg-[#0B287F] disabled:cursor-not-allowed disabled:opacity-60"
             >
+
               {loading ? (
                 <>
-                  <Loader2 size={19} className="animate-spin" />
+                  <Loader2
+                    size={19}
+                    className="animate-spin"
+                  />
                   SIGNING IN
                 </>
               ) : (
@@ -286,6 +332,7 @@ export default function AdminLoginPage() {
                   <ArrowRight size={19} />
                 </>
               )}
+
             </button>
 
           </form>
@@ -299,8 +346,8 @@ export default function AdminLoginPage() {
 
             <p className="text-xs leading-6 text-slate-500">
               This administration area is restricted to
-              authorised users. Authentication uses a
-              signed, HTTP-only session cookie.
+              authorised users. Authentication is managed
+              securely using Better Auth.
             </p>
 
           </div>
@@ -309,12 +356,20 @@ export default function AdminLoginPage() {
             href="/"
             className="mt-9 inline-flex items-center gap-2 text-xs font-black uppercase tracking-widest text-[#1739BA] hover:underline"
           >
-            <ArrowRight size={16} className="rotate-180" />
+
+            <ArrowRight
+              size={16}
+              className="rotate-180"
+            />
+
             RETURN TO STORE
+
           </a>
 
         </div>
+
       </section>
+
     </main>
   );
 }

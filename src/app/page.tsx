@@ -1,7 +1,9 @@
-
 "use client";
 
 import { useEffect, useState } from "react";
+import Link from "next/link";
+import { useSession } from "@/lib/auth-client";
+
 import {
   ArrowRight,
   ArrowUpRight,
@@ -178,22 +180,32 @@ const faqs = [
   {
     question: "Can I add products to my shopping bag?",
     answer:
-      "Yes. You can add available products, adjust quantities and see the calculated subtotal. The bag connects to a demo checkout, with no real payment processing.",
+      "Yes. Registered customers can add available products, adjust quantities, remove items and review their subtotal before placing a demo order.",
+  },
+  {
+    question: "Do I need an account to place an order?",
+    answer:
+      "Yes. Customers must register and sign in before adding products to their shopping bag or placing an order.",
+  },
+  {
+    question: "Can I view my previous orders?",
+    answer:
+      "Yes. Registered customers can access their own order history and view updated order statuses through the My Orders page.",
   },
   {
     question: "What happens when a product is out of stock?",
     answer:
-      "Products with zero stock remain visible in the gallery but cannot be added to the shopping bag. Cart quantities are also limited to the available stock shown by the database.",
+      "Products with zero stock remain visible in the gallery but cannot be added to the shopping bag. Cart quantities are limited to available stock.",
   },
   {
     question: "Can I make a real payment?",
     answer:
-      "No. AURELIA currently provides a demonstration checkout only. No bank or card details are collected and no real purchases or deliveries are processed.",
+      "No. AURELIA provides a demonstration checkout only. No bank or card details are collected and no real purchases or deliveries are processed.",
   },
   {
     question: "Is AURELIA mobile friendly?",
     answer:
-      "The website uses responsive Tailwind CSS layouts designed for desktop, tablet and mobile screens. Further device testing will be completed before final deployment.",
+      "The website uses responsive Tailwind CSS layouts designed for desktop, tablet and mobile screens.",
   },
 ];
 
@@ -204,7 +216,59 @@ function formatPrice(value: number) {
   }).format(value);
 }
 
+// BETTER AUTH SESSION
+
 export default function Home() {
+  const { data: session, isPending } = useSession();
+
+  const user = session?.user;
+
+  const role =
+    user && "role" in user ? user.role : undefined;
+
+  const isCustomer =
+    !isPending && role === "customer";
+
+  const isAdmin =
+    !isPending && role === "admin";
+
+  return (
+    <Storefront
+      key={
+        isPending
+          ? "loading"
+          : user
+          ? `user-${user.id}-${String(role)}`
+          : "guest"
+      }
+      isCustomer={isCustomer}
+      isAdmin={isAdmin}
+      authPending={isPending}
+      signedIn={Boolean(user)}
+      customerName={user?.name || ""}
+      userId={user?.id || ""}
+    />
+  );
+}
+
+type StorefrontProps = {
+  isCustomer: boolean;
+  isAdmin: boolean;
+  authPending: boolean;
+  signedIn: boolean;
+  customerName: string;
+  userId: string;
+};
+
+function Storefront({
+  isCustomer,
+  isAdmin,
+  authPending,
+  signedIn,
+  customerName,
+  userId,
+}: StorefrontProps) {
+
   const [products, setProducts] = useState<Product[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -212,16 +276,25 @@ export default function Home() {
   const [menuOpen, setMenuOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [search, setSearch] = useState("");
+
   const [selectedCategory, setSelectedCategory] =
     useState("All");
 
-  const [cart, setCart] = useState<Record<number, number>>({});
-  const [wishlist, setWishlist] = useState<number[]>([]);
+  const [cart, setCart] =
+    useState<Record<number, number>>({});
+
+  const [wishlist, setWishlist] =
+    useState<number[]>([]);
+
   const [bagOpen, setBagOpen] = useState(false);
 
   const [email, setEmail] = useState("");
   const [subscribed, setSubscribed] = useState(false);
-  const [openFaq, setOpenFaq] = useState<number | null>(0);
+
+  const [openFaq, setOpenFaq] =
+    useState<number | null>(0);
+
+  // LOAD PRODUCTS FROM NEONDB
 
   async function loadProducts() {
     try {
@@ -233,13 +306,17 @@ export default function Home() {
       });
 
       if (!response.ok) {
-        throw new Error("Unable to connect to the products API.");
+        throw new Error(
+          "Unable to connect to the products API."
+        );
       }
 
       const data = await response.json();
 
       if (!data.success || !Array.isArray(data.products)) {
-        throw new Error("The products API returned an error.");
+        throw new Error(
+          "The products API returned an error."
+        );
       }
 
       const loadedProducts: Product[] = (
@@ -261,6 +338,7 @@ export default function Home() {
       }));
 
       setProducts(loadedProducts);
+
     } catch (err) {
       setError(
         err instanceof Error
@@ -292,7 +370,8 @@ export default function Home() {
 
   const cartCount = products.reduce(
     (sum, product) =>
-      sum + Math.min(
+      sum +
+      Math.min(
         cart[product.id] || 0,
         Math.max(0, product.stock)
       ),
@@ -312,11 +391,48 @@ export default function Home() {
 
   const cartProducts = products.filter(
     (product) =>
-      (cart[product.id] || 0) > 0 && product.stock > 0
+      (cart[product.id] || 0) > 0 &&
+      product.stock > 0
   );
 
+  // CUSTOMER PERMISSION CHECK
+
+  function requireCustomer() {
+    if (authPending) {
+      return false;
+    }
+
+    if (!isCustomer) {
+      if (signedIn) {
+        window.alert(
+          "Please log out and sign in with a customer account."
+        );
+
+        window.location.assign("/logout");
+      } else {
+        window.alert(
+          "Please log in or register before adding products to your bag."
+        );
+
+        window.location.assign("/login");
+      }
+
+      return false;
+    }
+
+    return true;
+  }
+
+  // ADD TO CART
+
   function addToCart(product: Product) {
-    if (product.stock <= 0) return;
+    if (product.stock <= 0) {
+      return;
+    }
+
+    if (!requireCustomer()) {
+      return;
+    }
 
     setCart((previous) => ({
       ...previous,
@@ -329,7 +445,16 @@ export default function Home() {
     setBagOpen(true);
   }
 
-  function changeQuantity(product: Product, amount: number) {
+  // CHANGE CART QUANTITY
+
+  function changeQuantity(
+    product: Product,
+    amount: number
+  ) {
+    if (!requireCustomer()) {
+      return;
+    }
+
     setCart((previous) => ({
       ...previous,
       [product.id]: Math.max(
@@ -340,6 +465,20 @@ export default function Home() {
         )
       ),
     }));
+  }
+
+  // REMOVE CART ITEM
+
+  function removeFromCart(productId: number) {
+    if (!requireCustomer()) {
+      return;
+    }
+
+    setCart((previous) => {
+      const updated = { ...previous };
+      delete updated[productId];
+      return updated;
+    });
   }
 
   function toggleWishlist(id: number) {
@@ -355,28 +494,72 @@ export default function Home() {
     setSearch("");
   }
 
+  // CHECKOUT
+
+  function proceedToCheckout() {
+    if (!requireCustomer()) {
+      return;
+    }
+
+    const checkoutItems = cartProducts.map((product) => ({
+      id: product.id,
+      quantity: Math.min(
+        cart[product.id] || 0,
+        product.stock
+      ),
+    }));
+
+    if (checkoutItems.length === 0) {
+      return;
+    }
+
+    try {
+      window.localStorage.setItem(
+        `aurelia_checkout_cart_${userId}`,
+        JSON.stringify(checkoutItems)
+      );
+
+      window.location.assign("/checkout");
+
+    } catch {
+      window.alert(
+        "Unable to prepare checkout. Please try again."
+      );
+    }
+  }
+
   return (
     <main className="min-h-screen overflow-x-hidden bg-[#FAFCFF] text-[#111B35]">
+
       {/* ANNOUNCEMENT BAR */}
+
       <div className="bg-[#1739BA] px-4 py-3 text-center text-[10px] font-extrabold uppercase tracking-[0.18em] text-white sm:text-xs">
         A NEW ERA OF EVERYDAY LUXURY
-        <span className="mx-3 text-[#FFE59B]">✦</span>
+        <span className="mx-3 text-[#FFE59B]">âœ¦</span>
         DISCOVER THE AURELIA EDIT
       </div>
 
       {/* NAVIGATION */}
+
       <header className="sticky top-0 z-40 border-b border-blue-100 bg-white/95 backdrop-blur-xl">
+
         <div className="mx-auto flex max-w-7xl items-center justify-between gap-5 px-5 py-5 lg:px-8">
+
           <a href="#home" className="flex items-center gap-2">
+
             <span className="flex h-10 w-10 items-center justify-center rounded-full bg-[#1739BA] text-[#FFE59B]">
               <Sparkles size={21} />
             </span>
+
             <span className="text-2xl font-black tracking-[-0.08em] text-[#1739BA] sm:text-3xl">
-              AURELIA<span className="text-[#E8B935]">.</span>
+              AURELIA
+              <span className="text-[#E8B935]">.</span>
             </span>
+
           </a>
 
           <nav className="hidden items-center gap-7 lg:flex">
+
             {navigation.map((item) => (
               <a
                 key={item.title}
@@ -386,9 +569,11 @@ export default function Home() {
                 {item.title}
               </a>
             ))}
+
           </nav>
 
           <div className="flex items-center gap-4 sm:gap-5">
+
             <button
               type="button"
               aria-label="Search products"
@@ -398,22 +583,127 @@ export default function Home() {
               <Search size={21} />
             </button>
 
-            <a
-              href="#newsletter"
-              aria-label="Newsletter"
-              className="hidden transition hover:text-[#4475F2] sm:block"
-            >
-              <UserRound size={21} />
-            </a>
+            {/* ACCOUNT MENU */}
+
+            <details className="relative">
+
+              <summary
+                aria-label="Account menu"
+                className="flex cursor-pointer list-none items-center gap-1 text-[#1739BA] [&::-webkit-details-marker]:hidden"
+              >
+                <UserRound size={21} />
+                <ChevronDown size={14} />
+              </summary>
+
+              <div className="absolute right-0 top-full z-50 mt-4 w-56 border border-blue-100 bg-white p-3 text-sm font-bold text-[#1739BA] shadow-xl">
+
+                {authPending ? (
+                  <p className="p-3">
+                    Checking account...
+                  </p>
+                ) : isCustomer ? (
+                  <>
+
+                    <div className="mb-2 border-b border-blue-100 p-3">
+                      <p className="text-xs text-slate-500">
+                        Welcome
+                      </p>
+                      <p className="mt-1 break-words">
+                        {customerName}
+                      </p>
+                    </div>
+
+                    <Link
+                      href="/my-orders"
+                      className="block p-3 hover:bg-blue-50"
+                    >
+                      My Orders
+                    </Link>
+
+                    <Link
+                      href="/logout"
+                      className="block p-3 text-red-600 hover:bg-red-50"
+                    >
+                      Logout
+                    </Link>
+
+                  </>
+                ) : isAdmin ? (
+                  <>
+
+                    <div className="mb-2 border-b border-blue-100 p-3">
+                      Administrator
+                    </div>
+
+                    <Link
+                      href="/admin/dashboard"
+                      className="block p-3 hover:bg-blue-50"
+                    >
+                      Admin Dashboard
+                    </Link>
+
+                    <Link
+                      href="/logout"
+                      className="block p-3 text-red-600 hover:bg-red-50"
+                    >
+                      Logout
+                    </Link>
+
+                  </>
+                ) : signedIn ? (
+                  <Link
+                    href="/logout"
+                    className="block p-3 hover:bg-blue-50"
+                  >
+                    Logout
+                  </Link>
+                ) : (
+                  <>
+
+                    <Link
+                      href="/login"
+                      className="block p-3 hover:bg-blue-50"
+                    >
+                      Login
+                    </Link>
+
+                    <Link
+                      href="/register"
+                      className="block p-3 hover:bg-blue-50"
+                    >
+                      Register
+                    </Link>
+
+                    <Link
+                      href="/admin"
+                      className="block border-t border-blue-100 p-3 text-xs hover:bg-blue-50"
+                    >
+                      Admin Login
+                    </Link>
+
+                  </>
+                )}
+
+              </div>
+
+            </details>
+
+            {/* CART BUTTON */}
 
             <button
               type="button"
               aria-label="Open shopping bag"
-              onClick={() => setBagOpen(true)}
+              disabled={authPending}
+              onClick={() => {
+                if (requireCustomer()) {
+                  setBagOpen(true);
+                }
+              }}
               className="relative"
             >
               <ShoppingBag size={22} />
-              {cartCount > 0 && (
+
+              {isCustomer && cartCount > 0 && (
                 <span className="absolute -right-3 -top-3 flex h-5 w-5 items-center justify-center rounded-full bg-[#1739BA] text-[10px] font-bold text-white">
                   {cartCount}
                 </span>
@@ -428,11 +718,16 @@ export default function Home() {
             >
               {menuOpen ? <X /> : <Menu />}
             </button>
+
           </div>
+
         </div>
+
+        {/* MOBILE NAVIGATION */}
 
         {menuOpen && (
           <nav className="space-y-1 border-t border-blue-100 bg-white px-6 py-5 lg:hidden">
+
             {navigation.map((item) => (
               <a
                 key={item.title}
@@ -443,19 +738,31 @@ export default function Home() {
                 {item.title}
               </a>
             ))}
+
           </nav>
         )}
 
+        {/* SEARCH BAR */}
+
         {searchOpen && (
           <div className="border-t border-blue-100 bg-white px-6 py-5">
+
             <div className="mx-auto flex max-w-3xl items-center gap-3 border border-blue-200 px-4 py-3">
-              <Search size={19} className="text-[#1739BA]" />
+
+              <Search
+                size={19}
+                className="text-[#1739BA]"
+              />
+
               <input
                 value={search}
-                onChange={(event) => setSearch(event.target.value)}
+                onChange={(event) =>
+                  setSearch(event.target.value)
+                }
                 placeholder="Search fragrance, skincare, makeup..."
                 className="w-full bg-transparent text-sm outline-none"
               />
+
               <a
                 href="#shop"
                 onClick={() => setSearchOpen(false)}
@@ -463,20 +770,33 @@ export default function Home() {
               >
                 VIEW
               </a>
+
             </div>
+
           </div>
         )}
+
       </header>
 
       {/* HERO SECTION */}
-      <section id="home" className="overflow-hidden bg-[#F1F5FF]">
+
+      <section
+        id="home"
+        className="overflow-hidden bg-[#F1F5FF]"
+      >
+
         <div className="mx-auto grid max-w-[1600px] lg:grid-cols-2">
+
           <div className="flex min-h-[600px] flex-col justify-center px-7 py-20 sm:px-14 lg:px-20 lg:py-28">
+
             <div className="mb-8 flex items-center gap-3">
+
               <span className="h-[2px] w-11 bg-[#1739BA]" />
+
               <span className="text-xs font-black uppercase tracking-[0.23em] text-[#1739BA]">
-                THE SIGNATURE EDIT · 2026
+                THE SIGNATURE EDIT Â· 2026
               </span>
+
             </div>
 
             <h1 className="text-6xl font-black leading-[0.98] tracking-[-0.065em] sm:text-7xl xl:text-[90px]">
@@ -484,17 +804,28 @@ export default function Home() {
               <br />
               WITHOUT
               <br />
-              <span className="text-[#1739BA]">LIMITS.</span>
+              <span className="text-[#1739BA]">
+                LIMITS.
+              </span>
             </h1>
 
             <p className="mt-8 max-w-lg text-base leading-8 text-slate-600 sm:text-lg">
-              Discover a new expression of luxury. Explore curated
-              beauty concepts, iconic fragrances and thoughtfully
-              presented everyday essentials designed to celebrate
-              individuality.
+              Discover a new expression of luxury.
+              Explore curated beauty concepts,
+              iconic fragrances and thoughtfully
+              presented everyday essentials designed
+              to celebrate individuality.
             </p>
 
+            {isCustomer && (
+              <div className="mt-6 flex items-center gap-2 text-sm font-bold text-emerald-700">
+                <ShieldCheck size={20} />
+                Welcome back, {customerName}
+              </div>
+            )}
+
             <div className="mt-10 flex flex-wrap gap-5">
+
               <a
                 href="#shop"
                 className="inline-flex items-center gap-3 bg-[#1739BA] px-8 py-5 text-xs font-black uppercase tracking-widest text-white shadow-lg shadow-blue-200 transition hover:-translate-y-1 hover:bg-[#0B287F]"
@@ -507,13 +838,37 @@ export default function Home() {
                 href="#story"
                 className="inline-flex items-center gap-2 border-b-2 border-[#1739BA] pb-2 text-xs font-black uppercase tracking-widest text-[#1739BA]"
               >
-                OUR STORY <ArrowRight size={18} />
+                OUR STORY
+                <ArrowRight size={18} />
               </a>
+
             </div>
 
+            {!signedIn && !authPending && (
+              <div className="mt-7 flex flex-wrap gap-5">
+
+                <Link
+                  href="/login"
+                  className="font-bold text-[#1739BA] underline"
+                >
+                  Customer Login
+                </Link>
+
+                <Link
+                  href="/register"
+                  className="font-bold text-[#1739BA] underline"
+                >
+                  Create Account
+                </Link>
+
+              </div>
+            )}
+
             <div className="mt-16 flex items-center gap-5">
+
               <div className="flex -space-x-2">
-                {["✦", "★", "✧"].map((symbol, index) => (
+
+                {["âœ¦", "â˜…", "âœ§"].map((symbol, index) => (
                   <span
                     key={index}
                     className="flex h-10 w-10 items-center justify-center rounded-full border-2 border-white bg-[#FFE59B] text-lg text-[#1739BA]"
@@ -521,27 +876,41 @@ export default function Home() {
                     {symbol}
                   </span>
                 ))}
+
               </div>
 
               <div>
+
                 <div className="flex gap-1 text-[#E7B72C]">
+
                   {[1, 2, 3, 4, 5].map((star) => (
-                    <Star key={star} size={13} fill="currentColor" />
+                    <Star
+                      key={star}
+                      size={13}
+                      fill="currentColor"
+                    />
                   ))}
+
                 </div>
+
                 <p className="mt-1 text-xs font-semibold text-slate-500">
                   Designed to feel extraordinary
                 </p>
+
               </div>
+
             </div>
+
           </div>
 
           <div className="relative min-h-[480px] bg-[#C9D9FF] lg:min-h-[650px]">
+
             <img
               src="https://images.unsplash.com/photo-1541643600914-78b084683601?w=1500&q=90"
               alt="Elegant fragrance product photography"
               className="absolute inset-0 h-full w-full object-cover"
             />
+
             <div className="absolute inset-0 bg-gradient-to-t from-[#081B45]/60 via-transparent to-transparent" />
 
             <div className="absolute right-7 top-8 rounded-full bg-[#FFE59B] px-6 py-5 text-center text-[11px] font-black tracking-widest text-[#1739BA] shadow-xl">
@@ -551,48 +920,85 @@ export default function Home() {
             </div>
 
             <div className="absolute bottom-10 left-8 right-8 text-white sm:left-12">
+
               <p className="mb-3 text-xs font-bold tracking-[0.2em] text-[#FFE59B]">
                 THE AURELIA EXPERIENCE
               </p>
+
               <h2 className="text-3xl font-black tracking-tight sm:text-5xl">
                 MADE TO BE ICONIC.
               </h2>
+
             </div>
+
           </div>
+
         </div>
+
       </section>
 
       {/* SHOPPING HIGHLIGHTS */}
+
       <section className="border-y border-blue-100 bg-white">
+
         <div className="mx-auto grid max-w-7xl gap-7 px-6 py-9 text-center sm:grid-cols-3">
+
           <div className="flex items-center justify-center gap-3">
-            <Truck size={25} className="text-[#1739BA]" />
+
+            <Truck
+              size={25}
+              className="text-[#1739BA]"
+            />
+
             <span className="text-xs font-bold uppercase tracking-wider">
               EFFORTLESS SHOPPING
             </span>
+
           </div>
 
           <div className="flex items-center justify-center gap-3">
-            <ShieldCheck size={25} className="text-[#1739BA]" />
+
+            <ShieldCheck
+              size={25}
+              className="text-[#1739BA]"
+            />
+
             <span className="text-xs font-bold uppercase tracking-wider">
-              THOUGHTFULLY CURATED
+              SECURE CUSTOMER ACCESS
             </span>
+
           </div>
 
           <div className="flex items-center justify-center gap-3">
-            <Sparkles size={25} className="text-[#1739BA]" />
+
+            <Sparkles
+              size={25}
+              className="text-[#1739BA]"
+            />
+
             <span className="text-xs font-bold uppercase tracking-wider">
               EVERYDAY LUXURY
             </span>
+
           </div>
+
         </div>
+
       </section>
 
       {/* COLLECTIONS */}
-      <section id="collections" className="px-6 py-24 lg:py-32">
+
+      <section
+        id="collections"
+        className="px-6 py-24 lg:py-32"
+      >
+
         <div className="mx-auto max-w-7xl">
+
           <div className="mb-14 flex flex-wrap items-end justify-between gap-6">
+
             <div>
+
               <p className="mb-5 text-xs font-black uppercase tracking-[0.24em] text-[#1739BA]">
                 DISCOVER AURELIA
               </p>
@@ -600,27 +1006,37 @@ export default function Home() {
               <h2 className="text-4xl font-black tracking-[-0.06em] sm:text-6xl">
                 THE ART OF
                 <br />
-                <span className="text-[#1739BA]">DISCOVERY.</span>
+                <span className="text-[#1739BA]">
+                  DISCOVERY.
+                </span>
               </h2>
+
             </div>
 
             <p className="max-w-sm text-sm leading-8 text-slate-500">
               Explore three distinctive beauty categories,
               each with its own personality and creative inspiration.
             </p>
+
           </div>
 
           <div className="grid gap-7 md:grid-cols-3">
+
             {collections.map((collection) => (
+
               <div
                 key={collection.name}
                 className="group overflow-hidden bg-white shadow-sm transition hover:shadow-xl hover:shadow-blue-100"
               >
+
                 <a
                   href="#shop"
-                  onClick={() => chooseCategory(collection.name)}
+                  onClick={() =>
+                    chooseCategory(collection.name)
+                  }
                   className="relative block h-[350px] overflow-hidden bg-[#E8EFFF]"
                 >
+
                   <img
                     src={collection.image}
                     alt={collection.name}
@@ -630,6 +1046,7 @@ export default function Home() {
                   <div className="absolute inset-0 bg-gradient-to-t from-black/65 via-transparent to-transparent" />
 
                   <div className="absolute bottom-7 left-7 text-white">
+
                     <p className="mb-2 text-xs font-semibold tracking-wider text-[#FFE59B]">
                       {collection.subtitle}
                     </p>
@@ -637,40 +1054,60 @@ export default function Home() {
                     <h3 className="text-3xl font-black">
                       {collection.name}
                     </h3>
+
                   </div>
+
                 </a>
 
                 <div className="p-7">
+
                   <p className="min-h-24 text-sm leading-8 text-slate-500">
                     {collection.description}
                   </p>
 
                   <a
                     href="#shop"
-                    onClick={() => chooseCategory(collection.name)}
+                    onClick={() =>
+                      chooseCategory(collection.name)
+                    }
                     className="mt-5 inline-flex items-center gap-2 text-xs font-black uppercase tracking-wider text-[#1739BA]"
                   >
                     EXPLORE COLLECTION
                     <ArrowUpRight size={19} />
                   </a>
+
                 </div>
+
               </div>
+
             ))}
+
           </div>
+
         </div>
+
       </section>
 
       {/* DYNAMIC PRODUCT GALLERY */}
-      <section id="shop" className="bg-[#F0F5FF] px-6 py-24 lg:py-32">
+
+      <section
+        id="shop"
+        className="bg-[#F0F5FF] px-6 py-24 lg:py-32"
+      >
+
         <div className="mx-auto max-w-7xl">
+
           <div className="mx-auto mb-12 max-w-2xl text-center">
+
             <p className="mb-5 text-xs font-black uppercase tracking-[0.24em] text-[#1739BA]">
               CURATED FOR YOU
             </p>
 
             <h2 className="text-4xl font-black tracking-[-0.06em] sm:text-6xl">
               THE AURELIA
-              <span className="text-[#1739BA]"> EDIT.</span>
+              <span className="text-[#1739BA]">
+                {" "}EDIT.
+              </span>
             </h2>
 
             <p className="mt-6 text-sm leading-8 text-slate-500">
@@ -678,12 +1115,22 @@ export default function Home() {
               Product information, prices and stock availability
               are retrieved from NeonDB.
             </p>
+
+            {!signedIn && !authPending && (
+              <p className="mt-5 font-semibold text-[#1739BA]">
+                Please log in to add products to your bag.
+              </p>
+            )}
+
           </div>
 
           {/* CATEGORY FILTERS */}
+
           <div className="mb-10 flex flex-wrap items-center justify-center gap-3">
+
             {["All", "Fragrance", "Skincare", "Makeup"].map(
               (category) => (
+
                 <button
                   key={category}
                   type="button"
@@ -696,6 +1143,7 @@ export default function Home() {
                 >
                   {category}
                 </button>
+
               )
             )}
 
@@ -708,21 +1156,31 @@ export default function Home() {
               <RefreshCw size={15} />
               REFRESH
             </button>
+
           </div>
 
           {/* LOADING STATE */}
+
           {loading && (
             <div className="flex flex-col items-center justify-center py-24 text-[#1739BA]">
-              <Loader2 size={42} className="animate-spin" />
+
+              <Loader2
+                size={42}
+                className="animate-spin"
+              />
+
               <p className="mt-5 text-sm font-bold">
                 Loading the AURELIA collection...
               </p>
+
             </div>
           )}
 
           {/* ERROR STATE */}
+
           {!loading && error && (
             <div className="mx-auto max-w-xl border border-red-200 bg-white px-8 py-12 text-center">
+
               <h3 className="text-xl font-black text-red-600">
                 Unable to Load Products
               </h3>
@@ -738,32 +1196,45 @@ export default function Home() {
               >
                 TRY AGAIN
               </button>
+
             </div>
           )}
 
           {/* PRODUCTS */}
+
           {!loading && !error && (
             <>
+
               <div className="grid gap-7 sm:grid-cols-2 lg:grid-cols-4">
+
                 {filteredProducts.map((product) => (
+
                   <article
                     key={product.id}
                     className="group flex flex-col bg-white shadow-sm transition hover:-translate-y-1 hover:shadow-xl hover:shadow-blue-100"
                   >
+
                     <div className="relative h-[310px] overflow-hidden bg-[#E8EFFF]">
+
                       {product.image ? (
+
                         <img
                           src={product.image}
                           alt={product.name}
                           className="h-full w-full object-cover transition duration-700 group-hover:scale-110"
                         />
+
                       ) : (
+
                         <div className="flex h-full items-center justify-center">
+
                           <Sparkles
                             size={58}
                             className="text-[#1739BA]"
                           />
+
                         </div>
+
                       )}
 
                       {product.badge && (
@@ -775,9 +1246,12 @@ export default function Home() {
                       <button
                         type="button"
                         aria-label={`Toggle wishlist for ${product.name}`}
-                        onClick={() => toggleWishlist(product.id)}
+                        onClick={() =>
+                          toggleWishlist(product.id)
+                        }
                         className="absolute right-4 top-4 flex h-10 w-10 items-center justify-center rounded-full bg-white shadow-md"
                       >
+
                         <Heart
                           size={19}
                           className={
@@ -786,6 +1260,7 @@ export default function Home() {
                               : "text-[#1739BA]"
                           }
                         />
+
                       </button>
 
                       {product.stock === 0 && (
@@ -793,9 +1268,11 @@ export default function Home() {
                           OUT OF STOCK
                         </span>
                       )}
+
                     </div>
 
                     <div className="flex flex-1 flex-col p-6">
+
                       <p className="text-[10px] font-black tracking-[0.2em] text-[#4475F2]">
                         {(product.category || "COLLECTION").toUpperCase()}
                       </p>
@@ -809,6 +1286,7 @@ export default function Home() {
                       </p>
 
                       <div className="mt-6 flex items-center gap-3">
+
                         <span className="text-2xl font-black text-[#1739BA]">
                           {formatPrice(product.price)}
                         </span>
@@ -818,6 +1296,7 @@ export default function Home() {
                             {formatPrice(product.oldPrice)}
                           </span>
                         )}
+
                       </div>
 
                       <p
@@ -827,29 +1306,52 @@ export default function Home() {
                             : "text-red-600"
                         }`}
                       >
+
                         {product.stock > 0
                           ? `${product.stock} available in stock`
                           : "Currently unavailable"}
+
                       </p>
 
                       <button
                         type="button"
                         onClick={() => addToCart(product)}
-                        disabled={product.stock <= 0}
-                        className="mt-6 flex w-full items-center justify-center gap-3 bg-[#1739BA] px-4 py-4 text-xs font-black uppercase tracking-widest text-white transition hover:bg-[#0B287F] disabled:cursor-not-allowed disabled:bg-slate-300"
+                        disabled={
+                          product.stock <= 0 || authPending
+                        }
+                        style={{
+                          backgroundColor:
+                            product.stock <= 0
+                              ? "#94a3b8"
+                              : "#1739BA",
+                          color: "#ffffff",
+                        }}
+                        className="mt-6 flex w-full items-center justify-center gap-3 px-4 py-4 text-xs font-black uppercase tracking-widest transition disabled:cursor-not-allowed disabled:opacity-60"
                       >
+
                         <ShoppingBag size={18} />
-                        {product.stock > 0
+
+                        {product.stock <= 0
+                          ? "OUT OF STOCK"
+                          : authPending
+                          ? "CHECKING ACCOUNT"
+                          : isCustomer
                           ? "ADD TO BAG"
-                          : "OUT OF STOCK"}
+                          : "LOGIN TO SHOP"}
+
                       </button>
+
                     </div>
+
                   </article>
+
                 ))}
+
               </div>
 
               {filteredProducts.length === 0 && (
                 <div className="py-20 text-center">
+
                   <Search
                     size={40}
                     className="mx-auto text-[#1739BA]"
@@ -873,8 +1375,10 @@ export default function Home() {
                   >
                     SHOW ALL PRODUCTS
                   </button>
+
                 </div>
               )}
+
             </>
           )}
 
@@ -882,14 +1386,21 @@ export default function Home() {
             Demonstration products and stock records stored in NeonDB.
             Prices are illustrative.
           </p>
+
         </div>
+
       </section>
 
       {/* SIGNATURE COLLECTION */}
+
       <section className="px-6 py-24 lg:py-32">
+
         <div className="mx-auto max-w-7xl">
+
           <div className="mb-12 flex flex-wrap items-end justify-between gap-6">
+
             <div>
+
               <p className="mb-5 text-xs font-black uppercase tracking-[0.24em] text-[#1739BA]">
                 A CURATED EXPERIENCE
               </p>
@@ -897,18 +1408,25 @@ export default function Home() {
               <h2 className="text-4xl font-black tracking-[-0.06em] sm:text-6xl">
                 THE SIGNATURE
                 <br />
-                <span className="text-[#1739BA]">COLLECTION.</span>
+                <span className="text-[#1739BA]">
+                  COLLECTION.
+                </span>
               </h2>
+
             </div>
 
             <p className="max-w-sm text-sm leading-8 text-slate-500">
-              A celebration of contemporary beauty, thoughtful
-              presentation and sophisticated personal expression.
+              A celebration of contemporary beauty,
+              thoughtful presentation and sophisticated
+              personal expression.
             </p>
+
           </div>
 
           <div className="grid overflow-hidden bg-[#F0F4FF] lg:grid-cols-2">
+
             <div className="relative min-h-[440px] lg:min-h-[610px]">
+
               <img
                 src="https://images.unsplash.com/photo-1523293182086-7651a899d37f?w=1400&q=85"
                 alt="Signature fragrance"
@@ -918,9 +1436,11 @@ export default function Home() {
               <span className="absolute bottom-8 left-8 bg-[#FFE59B] px-5 py-3 text-xs font-black tracking-wider text-[#1739BA]">
                 THE AURELIA EDIT
               </span>
+
             </div>
 
             <div className="flex flex-col justify-center px-8 py-16 sm:px-14 lg:px-16">
+
               <Sparkles
                 size={38}
                 className="mb-8 text-[#1739BA]"
@@ -939,8 +1459,7 @@ export default function Home() {
               <p className="mt-7 text-base leading-8 text-slate-600">
                 AURELIA brings together the artistry of fragrance,
                 the simplicity of daily beauty rituals and the
-                confidence that comes from expressing your
-                personal style.
+                confidence that comes from expressing your personal style.
               </p>
 
               <p className="mt-5 text-sm leading-8 text-slate-500">
@@ -952,24 +1471,31 @@ export default function Home() {
               </p>
 
               <div className="mt-9 space-y-4">
+
                 {[
                   "Thoughtfully presented collections",
                   "Premium editorial product experiences",
                   "A distinctive modern visual identity",
                 ].map((feature) => (
+
                   <div
                     key={feature}
                     className="flex items-center gap-3"
                   >
+
                     <CheckCircle2
                       size={21}
                       className="text-[#1739BA]"
                     />
+
                     <span className="text-sm font-semibold">
                       {feature}
                     </span>
+
                   </div>
+
                 ))}
+
               </div>
 
               <a
@@ -979,15 +1505,23 @@ export default function Home() {
                 DISCOVER THE EDIT
                 <ArrowUpRight size={19} />
               </a>
+
             </div>
+
           </div>
+
         </div>
+
       </section>
 
       {/* BEAUTY RITUAL GUIDE */}
+
       <section className="bg-[#F4F7FF] px-6 py-24 lg:py-32">
+
         <div className="mx-auto max-w-7xl">
+
           <div className="mx-auto mb-16 max-w-3xl text-center">
+
             <p className="mb-5 text-xs font-black uppercase tracking-[0.24em] text-[#1739BA]">
               THE AURELIA EXPERIENCE
             </p>
@@ -1006,27 +1540,39 @@ export default function Home() {
               for ourselves. Discover four thoughtful ideas
               for a simple routine.
             </p>
+
           </div>
 
           <div className="grid gap-7 md:grid-cols-2">
+
             {rituals.map((ritual) => {
+
               const Icon = ritual.icon;
 
               return (
+
                 <article
                   key={ritual.number}
                   className="border border-blue-100 bg-white p-8 transition hover:-translate-y-1 hover:shadow-xl hover:shadow-blue-100 sm:p-10"
                 >
+
                   <div className="mb-8 flex items-start justify-between">
+
                     <div
                       className={`flex h-16 w-16 items-center justify-center ${ritual.background}`}
                     >
-                      <Icon size={30} className={ritual.color} />
+
+                      <Icon
+                        size={30}
+                        className={ritual.color}
+                      />
+
                     </div>
 
                     <span className="text-6xl font-black text-[#E5ECFF]">
                       {ritual.number}
                     </span>
+
                   </div>
 
                   <p className="text-[11px] font-black uppercase tracking-[0.2em] text-[#4475F2]">
@@ -1045,9 +1591,13 @@ export default function Home() {
                     AURELIA BEAUTY NOTES
                     <Sparkles size={17} />
                   </div>
+
                 </article>
+
               );
+
             })}
+
           </div>
 
           <p className="mx-auto mt-8 max-w-3xl text-center text-xs leading-6 text-slate-400">
@@ -1055,21 +1605,32 @@ export default function Home() {
             rather than personalised dermatological advice.
             Always follow the instructions for individual products.
           </p>
+
         </div>
+
       </section>
 
       {/* OUR STORY */}
-      <section id="story" className="overflow-hidden bg-[#1739BA] text-white">
+
+      <section
+        id="story"
+        className="overflow-hidden bg-[#1739BA] text-white"
+      >
+
         <div className="mx-auto grid max-w-[1600px] lg:grid-cols-2">
+
           <div className="relative min-h-[440px]">
+
             <img
               src="https://images.unsplash.com/photo-1608248543803-ba4f8c70ae0b?w=1400&q=85"
               alt="Beauty essentials and skincare inspiration"
               className="absolute inset-0 h-full w-full object-cover"
             />
+
           </div>
 
           <div className="flex flex-col justify-center px-8 py-24 sm:px-16 lg:px-20">
+
             <p className="mb-6 text-xs font-black tracking-[0.25em] text-[#FFE59B]">
               THE STORY BEHIND THE BRAND
             </p>
@@ -1108,16 +1669,28 @@ export default function Home() {
               EXPLORE OUR JOURNAL
               <ArrowRight size={19} />
             </a>
+
           </div>
+
         </div>
+
       </section>
 
       {/* BEAUTY JOURNAL */}
-      <section id="journal" className="px-6 py-24 lg:py-32">
+
+      <section
+        id="journal"
+        className="px-6 py-24 lg:py-32"
+      >
+
         <div className="mx-auto max-w-7xl">
+
           <div className="mb-14 flex flex-wrap items-end justify-between gap-6">
+
             <div>
+
               <div className="mb-5 flex items-center gap-3">
+
                 <BookOpen
                   size={20}
                   className="text-[#1739BA]"
@@ -1126,6 +1699,7 @@ export default function Home() {
                 <p className="text-xs font-black uppercase tracking-[0.24em] text-[#1739BA]">
                   STORIES & INSPIRATION
                 </p>
+
               </div>
 
               <h2 className="text-4xl font-black tracking-[-0.06em] sm:text-6xl">
@@ -1135,6 +1709,7 @@ export default function Home() {
                   JOURNAL.
                 </span>
               </h2>
+
             </div>
 
             <p className="max-w-sm text-sm leading-8 text-slate-500">
@@ -1142,15 +1717,20 @@ export default function Home() {
               inspiration, personal expression and the creative
               ideas behind our editorial collections.
             </p>
+
           </div>
 
           <div className="grid gap-8 md:grid-cols-3">
+
             {journal.map((article) => (
+
               <article
                 key={article.number}
                 className="group overflow-hidden border border-slate-100 bg-white shadow-sm transition hover:shadow-xl hover:shadow-blue-100"
               >
+
                 <div className="relative h-[290px] overflow-hidden bg-[#E7EFFF]">
+
                   <img
                     src={article.image}
                     alt={article.title}
@@ -1160,9 +1740,11 @@ export default function Home() {
                   <div className="absolute left-5 top-5 flex h-12 w-12 items-center justify-center bg-[#FFE59B] font-black text-[#1739BA]">
                     {article.number}
                   </div>
+
                 </div>
 
                 <div className="p-7">
+
                   <p className="text-[10px] font-black tracking-[0.2em] text-[#4475F2]">
                     {article.category}
                   </p>
@@ -1179,21 +1761,30 @@ export default function Home() {
                     EDITORIAL PREVIEW
                     <ArrowUpRight size={18} />
                   </div>
+
                 </div>
+
               </article>
+
             ))}
+
           </div>
 
           <p className="mt-8 text-center text-xs text-slate-400">
             Editorial previews only. Full article pages will
             be developed in a later stage.
           </p>
+
         </div>
+
       </section>
 
       {/* BRAND PHILOSOPHY */}
+
       <section className="bg-[#1739BA] px-6 py-24 text-center text-white lg:py-32">
+
         <div className="mx-auto max-w-5xl">
+
           <Sparkles
             size={40}
             className="mx-auto text-[#FFE59B]"
@@ -1227,13 +1818,22 @@ export default function Home() {
             EXPLORE AURELIA
             <ArrowRight size={19} />
           </a>
+
         </div>
+
       </section>
 
       {/* FAQ SECTION */}
-      <section id="faq" className="bg-[#F8FAFF] px-6 py-24 lg:py-32">
+
+      <section
+        id="faq"
+        className="bg-[#F8FAFF] px-6 py-24 lg:py-32"
+      >
+
         <div className="mx-auto grid max-w-7xl gap-14 lg:grid-cols-5">
+
           <div className="lg:col-span-2">
+
             <p className="mb-5 text-xs font-black uppercase tracking-[0.24em] text-[#1739BA]">
               HELP & INFORMATION
             </p>
@@ -1258,17 +1858,22 @@ export default function Home() {
               <Sparkles size={18} />
               DESIGNED WITH CLARITY
             </div>
+
           </div>
 
           <div className="space-y-3 lg:col-span-3">
+
             {faqs.map((item, index) => {
+
               const isOpen = openFaq === index;
 
               return (
+
                 <div
                   key={item.question}
                   className="border border-blue-100 bg-white"
                 >
+
                   <button
                     type="button"
                     aria-expanded={isOpen}
@@ -1277,6 +1882,7 @@ export default function Home() {
                     }
                     className="flex w-full items-center justify-between gap-5 px-6 py-6 text-left"
                   >
+
                     <span className="text-sm font-bold leading-6 sm:text-base">
                       {item.question}
                     </span>
@@ -1287,25 +1893,42 @@ export default function Home() {
                         isOpen ? "rotate-180" : ""
                       }`}
                     />
+
                   </button>
 
                   {isOpen && (
+
                     <div className="border-t border-blue-50 px-6 py-6">
+
                       <p className="text-sm leading-8 text-slate-500">
                         {item.answer}
                       </p>
+
                     </div>
+
                   )}
+
                 </div>
+
               );
+
             })}
+
           </div>
+
         </div>
+
       </section>
 
       {/* NEWSLETTER */}
-      <section id="newsletter" className="bg-[#FFE59B] px-6 py-24">
+
+      <section
+        id="newsletter"
+        className="bg-[#FFE59B] px-6 py-24"
+      >
+
         <div className="mx-auto max-w-3xl text-center">
+
           <Sparkles
             size={37}
             className="mx-auto text-[#1739BA]"
@@ -1330,12 +1953,16 @@ export default function Home() {
           <form
             className="mx-auto mt-9 flex max-w-lg flex-col gap-3 sm:flex-row"
             onSubmit={(event) => {
+
               event.preventDefault();
+
               if (email.trim().includes("@")) {
                 setSubscribed(true);
               }
+
             }}
           >
+
             <input
               type="email"
               required
@@ -1354,49 +1981,70 @@ export default function Home() {
             >
               JOIN THE EDIT
             </button>
+
           </form>
 
           {subscribed && (
+
             <p className="mt-5 flex items-center justify-center gap-2 text-sm font-semibold text-[#1739BA]">
               <Check size={18} />
               Demo form submitted. Email delivery is not enabled.
             </p>
+
           )}
+
         </div>
+
       </section>
 
       {/* FOOTER */}
+
       <footer className="bg-[#0B1735] px-6 py-16 text-white">
+
         <div className="mx-auto max-w-7xl">
+
           <div className="grid gap-12 md:grid-cols-3">
+
             <div>
+
               <h2 className="text-3xl font-black tracking-[-0.08em]">
                 AURELIA
                 <span className="text-[#FFE59B]">.</span>
               </h2>
 
               <p className="mt-6 max-w-xs text-sm leading-8 text-slate-400">
-                A modern exploration of beauty, creativity and
-                elevated digital experiences. Designed as an
-                educational luxury e-commerce portfolio project.
+                A modern exploration of beauty, creativity
+                and elevated digital experiences. Designed
+                as an educational luxury e-commerce project.
               </p>
+
             </div>
 
             <div>
+
               <h3 className="mb-7 text-xs font-bold tracking-widest text-[#FFE59B]">
                 EXPLORE
               </h3>
 
               <div className="flex flex-col gap-4 text-sm text-slate-300">
+
                 {navigation.map((item) => (
-                  <a key={item.title} href={item.href}>
+
+                  <a
+                    key={item.title}
+                    href={item.href}
+                  >
                     {item.title}
                   </a>
+
                 ))}
+
               </div>
+
             </div>
 
             <div>
+
               <h3 className="mb-7 text-xs font-bold tracking-widest text-[#FFE59B]">
                 THE AURELIA EXPERIENCE
               </h3>
@@ -1407,26 +2055,88 @@ export default function Home() {
                 displays and modern shopping interactions.
               </p>
 
+              <div className="mt-6 flex flex-col gap-4 text-sm text-slate-300">
+
+                {!authPending && !signedIn && (
+                  <>
+
+                    <Link href="/login">
+                      Customer Login
+                    </Link>
+
+                    <Link href="/register">
+                      Create Account
+                    </Link>
+
+                    <Link href="/admin">
+                      Admin Login
+                    </Link>
+
+                  </>
+                )}
+
+                {isCustomer && (
+                  <>
+
+                    <Link href="/my-orders">
+                      My Orders
+                    </Link>
+
+                    <Link href="/logout">
+                      Logout
+                    </Link>
+
+                  </>
+                )}
+
+                {isAdmin && (
+                  <>
+
+                    <Link href="/admin/dashboard">
+                      Admin Dashboard
+                    </Link>
+
+                    <Link href="/logout">
+                      Logout
+                    </Link>
+
+                  </>
+                )}
+
+              </div>
+
               <div className="mt-6 flex gap-5 text-slate-300">
                 <Camera size={22} />
                 <Heart size={22} />
                 <Sparkles size={22} />
               </div>
+
             </div>
+
           </div>
 
           <div className="mt-14 flex flex-wrap justify-between gap-4 border-t border-white/15 pt-7 text-xs text-slate-400">
+
             <p>
-              © 2026 AURELIA. Educational Concept Project.
+              Â© 2026 AURELIA. Educational Concept Project.
             </p>
-            <p>DESIGNED TO BE DIFFERENT.</p>
+
+            <p>
+              DESIGNED TO BE DIFFERENT.
+            </p>
+
           </div>
+
         </div>
+
       </footer>
 
       {/* SHOPPING BAG DRAWER */}
-      {bagOpen && (
+
+      {bagOpen && isCustomer && (
+
         <div className="fixed inset-0 z-[100] flex justify-end bg-black/55">
+
           <button
             type="button"
             aria-label="Close shopping bag overlay"
@@ -1435,14 +2145,24 @@ export default function Home() {
           />
 
           <aside className="relative z-10 flex h-full w-full max-w-md flex-col bg-white shadow-2xl">
+
             <div className="flex items-center justify-between border-b border-blue-100 p-6">
+
               <div>
+
                 <h2 className="text-2xl font-black text-[#1739BA]">
                   YOUR BAG
                 </h2>
+
                 <p className="mt-1 text-xs text-slate-500">
                   {cartCount} items selected
                 </p>
+
+                <p className="mt-2 flex items-center gap-1 text-xs font-semibold text-emerald-700">
+                  <ShieldCheck size={15} />
+                  Authenticated Customer
+                </p>
+
               </div>
 
               <button
@@ -1452,40 +2172,58 @@ export default function Home() {
               >
                 <X size={24} />
               </button>
+
             </div>
 
+            {/* CART ITEMS */}
+
             <div className="flex-1 space-y-5 overflow-y-auto p-6">
+
               {cartCount === 0 && (
+
                 <div className="py-20 text-center text-slate-500">
+
                   <ShoppingBag
                     size={48}
                     className="mx-auto mb-5"
                   />
+
                   Your shopping bag is empty.
+
                 </div>
+
               )}
 
               {cartProducts.map((product) => (
+
                 <div
                   key={product.id}
                   className="flex gap-4 border-b border-slate-100 pb-5"
                 >
+
                   {product.image ? (
+
                     <img
                       src={product.image}
                       alt={product.name}
                       className="h-24 w-24 object-cover"
                     />
+
                   ) : (
+
                     <div className="flex h-24 w-24 items-center justify-center bg-blue-50">
+
                       <Sparkles
                         size={25}
                         className="text-[#1739BA]"
                       />
+
                     </div>
+
                   )}
 
                   <div className="flex-1">
+
                     <h3 className="font-bold">
                       {product.name}
                     </h3>
@@ -1495,6 +2233,7 @@ export default function Home() {
                     </p>
 
                     <div className="mt-3 flex w-fit items-center gap-4 border px-3 py-2">
+
                       <button
                         type="button"
                         aria-label={`Decrease quantity of ${product.name}`}
@@ -1506,17 +2245,20 @@ export default function Home() {
                       </button>
 
                       <span className="text-sm font-bold">
+
                         {Math.min(
                           cart[product.id] || 0,
                           product.stock
                         )}
+
                       </span>
 
                       <button
                         type="button"
                         aria-label={`Increase quantity of ${product.name}`}
                         disabled={
-                          (cart[product.id] || 0) >= product.stock
+                          (cart[product.id] || 0) >=
+                          product.stock
                         }
                         onClick={() =>
                           changeQuantity(product, 1)
@@ -1525,48 +2267,64 @@ export default function Home() {
                       >
                         <Plus size={16} />
                       </button>
+
                     </div>
+
+                    <button
+                      type="button"
+                      onClick={() =>
+                        removeFromCart(product.id)
+                      }
+                      className="mt-3 text-xs font-semibold text-red-600 hover:underline"
+                    >
+                      Remove Item
+                    </button>
+
                   </div>
+
                 </div>
+
               ))}
+
             </div>
 
+            {/* CART TOTAL */}
+
             <div className="border-t border-blue-100 p-6">
+
               <div className="mb-5 flex justify-between text-lg font-black">
-                <span>SUBTOTAL</span>
-                <span>{formatPrice(subtotal)}</span>
+
+                <span>
+                  SUBTOTAL
+                </span>
+
+                <span>
+                  {formatPrice(subtotal)}
+                </span>
+
               </div>
 
               <p className="mb-5 text-xs leading-6 text-slate-500">
-                Demo checkout only. No real payment is collected or
-                physical order shipped.
+                Demo checkout only. No real payment is collected
+                or physical order shipped.
               </p>
 
               <div className="space-y-3">
+
                 <button
                   type="button"
                   disabled={cartCount === 0}
-                  onClick={() => {
-                    const checkoutItems = cartProducts.map((product) => ({
-                      id: product.id,
-                      quantity: Math.min(
-                        cart[product.id] || 0,
-                        product.stock
-                      ),
-                    }));
-
-                    if (checkoutItems.length === 0) {
-                      return;
-                    }
-
-                    window.localStorage.setItem(
-                      "aurelia_checkout_cart",
-                      JSON.stringify(checkoutItems)
-                    );
-
-                    window.location.assign("/checkout");
+                  onClick={proceedToCheckout}
+                  style={{
+                    backgroundColor: "#1739BA",
+                    color: "#ffffff",
+                    opacity: cartCount === 0 ? 0.5 : 1,
+                    cursor:
+                      cartCount === 0
+                        ? "not-allowed"
+                        : "pointer",
                   }}
-                  className="flex w-full items-center justify-center gap-3 bg-[#1739BA] px-5 py-5 text-xs font-black uppercase tracking-widest text-white transition hover:bg-[#102B91] disabled:cursor-not-allowed disabled:opacity-50"
+                  className="flex w-full items-center justify-center gap-3 px-5 py-5 text-xs font-black uppercase tracking-widest"
                 >
                   PROCEED TO CHECKOUT
                   <ArrowRight size={19} />
@@ -1579,11 +2337,17 @@ export default function Home() {
                 >
                   CONTINUE SHOPPING
                 </button>
+
               </div>
+
             </div>
+
           </aside>
+
         </div>
+
       )}
+
     </main>
   );
 }
