@@ -535,7 +535,7 @@ function Storefront({
 
       <div className="bg-[#1739BA] px-4 py-3 text-center text-[10px] font-extrabold uppercase tracking-[0.18em] text-white sm:text-xs">
         A NEW ERA OF EVERYDAY LUXURY
-        <span className="mx-3 text-[#FFE59B]">âœ¦</span>
+        <span className="mx-3 text-[#FFE59B]">✦</span>
         DISCOVER THE AURELIA EDIT
       </div>
 
@@ -794,7 +794,7 @@ function Storefront({
               <span className="h-[2px] w-11 bg-[#1739BA]" />
 
               <span className="text-xs font-black uppercase tracking-[0.23em] text-[#1739BA]">
-                THE SIGNATURE EDIT Â· 2026
+                THE SIGNATURE EDIT · 2026
               </span>
 
             </div>
@@ -868,7 +868,7 @@ function Storefront({
 
               <div className="flex -space-x-2">
 
-                {["âœ¦", "â˜…", "âœ§"].map((symbol, index) => (
+                {["✦", "★", "✧"].map((symbol, index) => (
                   <span
                     key={index}
                     className="flex h-10 w-10 items-center justify-center rounded-full border-2 border-white bg-[#FFE59B] text-lg text-[#1739BA]"
@@ -2118,7 +2118,7 @@ function Storefront({
           <div className="mt-14 flex flex-wrap justify-between gap-4 border-t border-white/15 pt-7 text-xs text-slate-400">
 
             <p>
-              Â© 2026 AURELIA. Educational Concept Project.
+              © 2026 AURELIA. Educational Concept Project.
             </p>
 
             <p>
